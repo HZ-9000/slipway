@@ -62,7 +62,9 @@ in
   # nothing to do; `evaluates()` checks NixOS can evaluate /etc/nixos
   # (without building it); `packages()` returns what `slipway list` shows;
   # `checks()` runs `slipway check`, which evaluates and dry-builds the whole
-  # configuration and must leave the running system alone.
+  # configuration and must leave the running system alone; `indexes()` goes
+  # through everything the machine's nixpkgs can install and returns what
+  # `slipway index` says about it.
   testScript,
 }:
 
@@ -87,8 +89,10 @@ pkgs.testers.runNixOSTest {
       etcNixos
       nixpkgs.outPath
     ];
-    # Evaluating a whole NixOS system needs more than the default 1 GiB.
-    virtualisation.memorySize = 3072;
+    # Evaluating a whole NixOS system needs more than the default 1 GiB,
+    # and going through everything the channel can install needs about a
+    # gigabyte of its own beside it.
+    virtualisation.memorySize = 4096;
     nix.settings = {
       experimental-features = lib.mkForce (
         lib.optionals flakes [
@@ -141,6 +145,17 @@ pkgs.testers.runNixOSTest {
 
       def packages() -> list[str]:
           return machine.succeed("slipway list").split()
+
+
+      def indexes() -> dict[str, str]:
+          # Going through a whole nixpkgs takes about half a minute and
+          # needs no network: the source is in this machine's store.
+          machine.succeed("slipway index --rebuild")
+          report: dict[str, str] = {}
+          for line in machine.succeed("slipway index").splitlines():
+              label, _, value = line.partition(":")
+              report[label.strip()] = value.strip()
+          return report
 
 
       def checks() -> None:

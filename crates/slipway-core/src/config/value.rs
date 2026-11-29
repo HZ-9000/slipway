@@ -5,6 +5,9 @@ use super::InvalidConfig;
 /// A value Slipway can write into a Nix file, such as an option's setting.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NixValue {
+    /// Nothing at all, which is what a great many of NixOS's settings
+    /// expect when they aren't set to anything else.
+    Null,
     Bool(bool),
     Int(i64),
     String(String),

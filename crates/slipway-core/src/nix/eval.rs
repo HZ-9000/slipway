@@ -36,6 +36,9 @@ pub enum Step {
     DryBuild,
     /// Looking one package name up in the configuration's package set.
     LookUp,
+    /// Reading the whole list of software and settings the configuration's
+    /// package set has.
+    Index,
 }
 
 impl fmt::Display for Step {
@@ -44,6 +47,7 @@ impl fmt::Display for Step {
             Self::Read => "reading your system setup",
             Self::DryBuild => "working out what your system would build",
             Self::LookUp => "looking a package up",
+            Self::Index => "going through the software this computer can install",
         })
     }
 }
@@ -63,7 +67,7 @@ pub struct Failure {
 }
 
 impl Failure {
-    fn from(step: Step, failed: Failed) -> Self {
+    pub(crate) fn from(step: Step, failed: Failed) -> Self {
         Self {
             step,
             why: failed.why,

@@ -160,10 +160,54 @@ fn a_package_that_isnt_free_software() {
         explained.affects.as_deref(),
         Some("the package `google-chrome`")
     );
-    assert!(explained.next_step.contains("allowUnfree"), "{explained:?}");
     assert!(
-        explained.next_step.contains("slipway remove google-chrome"),
+        explained.next_step.contains("slipway allow google-chrome"),
+        "Slipway keeps the list of what may be built, so that is what to change: {explained:?}"
+    );
+    assert!(
+        explained.next_step.contains("slipway remove"),
         "{explained:?}"
+    );
+    assert!(
+        explained.next_step.contains("allowUnfree"),
+        "and allowing everything at once is still worth mentioning: {explained:?}"
+    );
+}
+
+/// A configuration that hands NixOS its own package set ignores
+/// `nixpkgs.config`, so nothing Slipway writes there can allow anything.
+/// NixOS says so in an assertion, after a stack trace, and not on the last
+/// line — which is the whole reason this rule reads everything Nix said.
+#[test]
+fn a_configuration_that_hands_nixos_its_own_package_set() {
+    let explained = reading(
+        "       … while evaluating the option `system.build.toplevel':
+
+       (stack trace truncated; use '--show-trace' to show the full, detailed trace)
+
+       error:
+       Failed assertions:
+       - Your system configures nixpkgs with an externally created instance.
+       `nixpkgs.config` options should be passed when creating the instance instead.
+
+       Current value:
+       {
+         allowUnfreePredicate = <function>;
+       }
+
+       Defined in:
+         - <unknown-file>",
+    );
+
+    assert!(
+        explained
+            .problem
+            .contains("package set they built themselves"),
+        "{explained:?}"
+    );
+    assert!(
+        explained.next_step.contains("allowUnfreePredicate"),
+        "it says where to allow it instead: {explained:?}"
     );
 }
 

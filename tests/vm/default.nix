@@ -69,6 +69,45 @@ in
       # Slipway only removes what it put there; the rest is the user's own.
       theirs = machine.fail("slipway remove vim 2>&1")
       assert "isn't looking after `vim`" in theirs, theirs
+
+      # Going through the software this computer can install, on a machine
+      # built from a flake: finding which copy of nixpkgs that is takes
+      # asking the flake, which is the part most likely to go wrong.
+      report = indexes()
+      assert int(report["Software"].replace(",", "")) > 10000, report
+      assert int(report["Settings"].replace(",", "")) > 10000, report
+      assert report["Channel"] == "${channel}", report
+      assert report["Read from"].startswith("/nix/store/"), report
+      assert "may be out of date" not in machine.succeed("slipway index 2>&1"), (
+          "a copy of nixpkgs in the store is one Slipway can be sure of"
+      )
+
+      # Searching by what software does, not only by its name.
+      found = machine.succeed("slipway search web browser")
+      assert "firefox" in found, found
+      assert "Web browser" in found, found
+
+      # Software that isn't free software: allowed by name, and by every
+      # name NixOS checks the licence of. `steam` isn't enough on its own,
+      # because the part carrying the licence calls itself
+      # `steam-unwrapped`.
+      added = machine.succeed("slipway add steam --yes")
+      assert "programs.steam" in added, added
+      written = machine.succeed("cat /etc/nixos/slipway/default.nix")
+      assert "programs.steam = {" in written, written
+      assert "allowUnfreePredicate" in written, written
+      assert '"steam"' in written, written
+      assert '"steam-unwrapped"' in written, written
+      assert "steam-unwrapped" in machine.succeed("cat /etc/nixos/slipway/state.json")
+      assert packages() == ["steam"], "what was asked for is what is listed"
+      evaluates()
+
+      # And taking it away takes the allowance with it.
+      machine.succeed("slipway remove steam")
+      written = machine.succeed("cat /etc/nixos/slipway/default.nix")
+      assert "allowUnfreePredicate" not in written, written
+      assert "programs.steam" not in written, written
+      checks()
     '';
   };
 
@@ -127,6 +166,63 @@ in
 
         machine.succeed("cp /tmp/configuration.nix /etc/nixos/configuration.nix")
         checks()
+
+        # Everything above, on a machine with none of Nix's new command
+        # line turned on: going through the software, searching it, and
+        # setting one of NixOS's own settings.
+        where = machine.succeed("slipway index --where").strip()
+        assert where == "/root/.cache/slipway", where
+        report = indexes()
+        assert int(report["Software"].replace(",", "")) > 10000, report
+
+        found = machine.succeed("slipway search hello")
+        assert "hello" in found, found
+        # The list is kept, so asking again doesn't go through it again.
+        machine.succeed("slipway search hello 2>/tmp/second")
+        assert "Going through" not in machine.succeed("cat /tmp/second")
+
+        # A name that doesn't exist now says what was probably meant.
+        refused = machine.fail("slipway add fierfox 2>&1")
+        assert "no package called `fierfox`" in refused, refused
+        assert "Did you mean" in refused, refused
+        assert "firefox" in refused, refused
+
+        # NixOS has a setting of its own for htop, so that is what Slipway
+        # turns on rather than installing the package.
+        added = machine.succeed("slipway add htop --yes")
+        assert "programs.htop" in added, added
+        written = machine.succeed("cat /etc/nixos/slipway/default.nix")
+        assert "programs.htop = {" in written, written
+        assert "pkgs.htop" not in written, written
+        assert packages() == ["hello", "htop"], packages()
+
+        # Unless you ask for the software on its own.
+        machine.succeed("slipway remove htop")
+        machine.succeed("slipway add htop --package-only")
+        written = machine.succeed("cat /etc/nixos/slipway/default.nix")
+        assert "pkgs.htop" in written, written
+        assert "programs.htop" not in written, written
+
+        # The settings of something, and changing one.
+        settings = machine.succeed("slipway options services.openssh")
+        assert "services.openssh.ports" in settings, settings
+        assert "whole number" in settings, settings
+        set = machine.succeed("slipway set services.openssh.ports 22 2222")
+        assert "also turned `services.openssh` on" in set, set
+        written = machine.succeed("cat /etc/nixos/slipway/default.nix")
+        assert "ports = [" in written, written
+        assert "2222" in written, written
+        checks()
+
+        # A value of the wrong kind is refused, and nothing is written.
+        before = machine.succeed("cat /etc/nixos/slipway/default.nix")
+        refused = machine.fail("slipway set services.openssh.ports ssh 2>&1")
+        assert "whole number" in refused, refused
+        assert machine.succeed("cat /etc/nixos/slipway/default.nix") == before
+
+        machine.succeed("slipway unset services.openssh.ports")
+        assert "ports" not in machine.succeed("cat /etc/nixos/slipway/default.nix")
+        checks()
       '';
   };
 
@@ -170,8 +266,12 @@ in
 
       # A folder Slipway wrote on an older channel is still its own to
       # change, and changing it brings the channel up to date.
+      #
+      # `--no-build` because this check is about the folder: the two checks
+      # above go through the software, and doing it a third time would cost
+      # a minute to learn nothing new.
       assert packages() == []
-      machine.succeed("slipway add hello")
+      machine.succeed("slipway add hello --no-build")
       assert packages() == ["hello"]
       written = machine.succeed("cat /etc/nixos/slipway/default.nix")
       assert "pkgs.hello" in written, written

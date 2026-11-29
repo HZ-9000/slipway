@@ -304,6 +304,19 @@ fn flake_lock_channel(path: &Path) -> Option<Channel> {
         .find_map(|name| name.parse().ok())
 }
 
+/// Which revision of nixpkgs a flake's lock file pins, when it names one.
+///
+/// Only worth having so that `slipway index` can say which copy of the
+/// software list it read; nothing is decided by it. A lock that pins a
+/// local path has no revision, which is why this is an `Option`.
+pub(crate) fn flake_lock_revision(path: &Path) -> Option<String> {
+    let lock: serde_json::Value = serde_json::from_str(&fs::read_to_string(path).ok()?).ok()?;
+    let nodes = &lock["nodes"];
+    let root = lock["root"].as_str().unwrap_or("root");
+    let input = nodes[root]["inputs"]["nixpkgs"].as_str()?;
+    nodes[input]["locked"]["rev"].as_str().map(str::to_owned)
+}
+
 /// Parses `KEY=value` lines as described in os-release(5).
 fn parse_os_release(text: &str) -> HashMap<String, String> {
     text.lines()
