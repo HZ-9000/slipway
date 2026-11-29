@@ -1,5 +1,5 @@
-//! Tests for adding, removing and listing the packages Slipway looks after,
-//! and for what `slipway check` makes of a folder.
+//! Tests for adding, removing and listing what Slipway looks after, and for
+//! what `slipway check` makes of a folder.
 //!
 //! Nothing here runs Nix: every `check` case is arranged to go wrong before
 //! the questions Nix answers, and the package set is pretended. The NixOS
@@ -12,7 +12,7 @@ use std::fs;
 use anyhow::Result;
 use slipway_core::{
     config::MANAGED_MARKER,
-    managed::{self, Change, Outcome},
+    managed::{self, Change, Knowledge, Outcome, Prefer},
     package::{Holds, PackageName, PackageSet},
     state::State,
     system::System,
@@ -43,6 +43,32 @@ fn connected() -> (tempfile::TempDir, System) {
     (root, system)
 }
 
+/// Adding something the way every front-end does: work out what it would
+/// come to, then do it. Nothing here has Slipway's list of software, which
+/// is the case this file is about — whether a name is a package at all is
+/// Nix's answer, and that is all these need.
+fn add(dir: &std::path::Path, system: &System, name: &str) -> Result<Change> {
+    let plan = managed::plan_add(
+        dir,
+        system,
+        &Knowledge {
+            available: &Channel,
+            catalogue: None,
+            licences: None,
+        },
+        &package(name),
+        &Prefer::Auto,
+    )?;
+    managed::apply_add(dir, system, &plan)
+}
+
+fn listed(dir: &std::path::Path, system: &System) -> Result<Vec<String>> {
+    Ok(managed::looked_after(dir, system)?
+        .iter()
+        .map(ToString::to_string)
+        .collect())
+}
+
 fn module(system: &System) -> String {
     fs::read_to_string(fixture::managed(system).join("default.nix")).unwrap()
 }
@@ -56,7 +82,7 @@ fn adding_a_package_writes_the_list_and_the_nix() {
     let (_root, system) = connected();
     let dir = fixture::managed(&system);
 
-    let change = managed::add(&dir, &system, &Channel, &package("git")).unwrap();
+    let change = add(&dir, &system, "git").unwrap();
 
     assert_eq!(change, Change::Made);
     assert_eq!(
@@ -75,10 +101,10 @@ fn adding_a_package_writes_the_list_and_the_nix() {
 fn asking_for_a_package_twice_changes_nothing() {
     let (_root, system) = connected();
     let dir = fixture::managed(&system);
-    managed::add(&dir, &system, &Channel, &package("git")).unwrap();
+    add(&dir, &system, "git").unwrap();
     let before = module(&system);
 
-    let change = managed::add(&dir, &system, &Channel, &package("git")).unwrap();
+    let change = add(&dir, &system, "git").unwrap();
 
     assert_eq!(change, Change::AlreadyDone);
     assert_eq!(module(&system), before);
@@ -90,11 +116,13 @@ fn a_name_the_channel_doesnt_have_is_refused_in_plain_language() {
     let (_root, system) = connected();
     let dir = fixture::managed(&system);
 
-    let reason = reason(managed::add(&dir, &system, &Channel, &package("firefix")));
+    let reason = reason(add(&dir, &system, "firefix"));
 
     assert!(reason.contains("no package called `firefix`"), "{reason}");
     assert!(reason.contains("nixos-24.11"), "{reason}");
-    assert!(reason.contains("search.nixos.org"), "{reason}");
+    // Without Slipway's list of software there are no near misses to
+    // offer, so it says where to look for one instead.
+    assert!(reason.contains("slipway search firefix"), "{reason}");
     assert!(
         State::load(&dir).unwrap().packages.is_empty(),
         "a name that was refused shouldn't reach the list"
@@ -110,12 +138,7 @@ fn a_name_that_isnt_a_package_is_refused_too() {
     let (_root, system) = connected();
     let dir = fixture::managed(&system);
 
-    let reason = reason(managed::add(
-        &dir,
-        &system,
-        &Channel,
-        &package("firefox.meta"),
-    ));
+    let reason = reason(add(&dir, &system, "firefox.meta"));
 
     assert!(
         reason.contains("isn't a package you can install"),
@@ -127,10 +150,10 @@ fn a_name_that_isnt_a_package_is_refused_too() {
 fn removing_a_package_takes_it_out_of_both() {
     let (_root, system) = connected();
     let dir = fixture::managed(&system);
-    managed::add(&dir, &system, &Channel, &package("git")).unwrap();
-    managed::add(&dir, &system, &Channel, &package("firefox")).unwrap();
+    add(&dir, &system, "git").unwrap();
+    add(&dir, &system, "firefox").unwrap();
 
-    let change = managed::remove(&dir, &system, &package("git")).unwrap();
+    let change = managed::remove(&dir, &system, "git").unwrap();
 
     assert_eq!(change, Change::Made);
     assert_eq!(
@@ -147,7 +170,7 @@ fn removing_a_package_slipway_doesnt_look_after_says_where_to_look() {
     let (_root, system) = connected();
     let dir = fixture::managed(&system);
 
-    let reason = reason(managed::remove(&dir, &system, &package("vim")));
+    let reason = reason(managed::remove(&dir, &system, "vim"));
 
     assert!(reason.contains("isn't looking after `vim`"), "{reason}");
     assert!(reason.contains("slipway list"), "{reason}");
@@ -160,11 +183,9 @@ fn removing_a_package_slipway_doesnt_look_after_says_where_to_look() {
 fn listing_shows_only_the_packages_slipway_looks_after() {
     let (_root, system) = connected();
     let dir = fixture::managed(&system);
-    managed::add(&dir, &system, &Channel, &package("git")).unwrap();
+    add(&dir, &system, "git").unwrap();
 
-    let packages = managed::packages(&dir, &system).unwrap();
-
-    assert_eq!(packages, [package("git")]);
+    assert_eq!(listed(&dir, &system).unwrap(), ["git"]);
 }
 
 #[test]
@@ -172,14 +193,12 @@ fn listing_is_in_the_order_it_is_written() {
     let (_root, system) = connected();
     let dir = fixture::managed(&system);
     for name in ["python3Packages.requests", "git", "firefox"] {
-        managed::add(&dir, &system, &Channel, &package(name)).unwrap();
+        add(&dir, &system, name).unwrap();
     }
 
-    let packages = managed::packages(&dir, &system).unwrap();
-
     assert_eq!(
-        packages,
-        ["firefox", "git", "python3Packages.requests"].map(package)
+        listed(&dir, &system).unwrap(),
+        ["firefox", "git", "python3Packages.requests"]
     );
 }
 
@@ -189,9 +208,9 @@ fn a_computer_that_isnt_set_up_is_told_to_connect_first() {
     let dir = fixture::managed(&system);
 
     for reason in [
-        reason(managed::add(&dir, &system, &Channel, &package("git"))),
-        reason(managed::remove(&dir, &system, &package("git"))),
-        reason(managed::packages(&dir, &system)),
+        reason(add(&dir, &system, "git")),
+        reason(managed::remove(&dir, &system, "git")),
+        reason(listed(&dir, &system)),
     ] {
         assert!(reason.contains("run `slipway connect` first"), "{reason}");
         assert!(reason.contains("configuration.nix"), "{reason}");
@@ -262,7 +281,7 @@ fn checking_notices_a_folder_slipway_didnt_write() {
 fn checking_notices_nix_that_no_longer_matches_the_list() {
     let (_root, system) = connected();
     let dir = fixture::managed(&system);
-    managed::add(&dir, &system, &Channel, &package("git")).unwrap();
+    add(&dir, &system, "git").unwrap();
     // A hand-written line, kept under Slipway's own first line so the file
     // still looks like its work.
     let edited = format!("{}\n# mine\n", module(&system).trim_end());

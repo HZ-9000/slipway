@@ -34,9 +34,16 @@ fn help_lists_every_subcommand() {
     for subcommand in [
         "detect",
         "connect",
+        "search",
+        "index",
         "add",
         "remove",
         "list",
+        "options",
+        "set",
+        "unset",
+        "allow",
+        "disallow",
         "check",
         "configure",
     ] {
@@ -54,6 +61,13 @@ fn help_avoids_unexplained_nix_jargon() {
         vec!["--help"],
         vec!["detect", "--help"],
         vec!["connect", "--help"],
+        vec!["search", "--help"],
+        vec!["index", "--help"],
+        vec!["options", "--help"],
+        vec!["set", "--help"],
+        vec!["unset", "--help"],
+        vec!["allow", "--help"],
+        vec!["disallow", "--help"],
         vec!["add", "--help"],
         vec!["remove", "--help"],
         vec!["list", "--help"],
@@ -350,7 +364,10 @@ fn check_offers_to_show_what_nix_said() {
 
 #[test]
 fn every_command_that_reads_the_system_takes_a_config_path() {
-    for subcommand in ["detect", "connect", "add", "remove", "list", "check"] {
+    for subcommand in [
+        "detect", "connect", "search", "index", "add", "remove", "list", "options", "set", "unset",
+        "allow", "disallow", "check",
+    ] {
         let help = Command::cargo_bin("slipway")
             .unwrap()
             .args([subcommand, "--help"])
@@ -373,4 +390,135 @@ fn commands_without_arguments_reject_extras() {
             .assert()
             .code(2);
     }
+}
+
+#[test]
+fn searching_for_nothing_is_rejected_before_anything_is_read() {
+    Command::cargo_bin("slipway")
+        .unwrap()
+        .arg("search")
+        .assert()
+        .code(2)
+        .stderr(contains("<WORDS>"));
+}
+
+#[test]
+fn a_search_takes_several_words_without_quoting_them() {
+    let help = Command::cargo_bin("slipway")
+        .unwrap()
+        .args(["search", "--help"])
+        .output()
+        .unwrap();
+    let help = String::from_utf8_lossy(&help.stdout);
+
+    assert!(help.contains("<WORDS>..."), "{help}");
+    assert!(help.contains("--limit <COUNT>"), "{help}");
+    assert!(help.contains("--no-build"), "{help}");
+}
+
+#[test]
+fn where_the_list_is_kept_is_a_path_on_its_own_line() {
+    let home = TempDir::new().unwrap();
+    let output = Command::cargo_bin("slipway")
+        .unwrap()
+        .args(["index", "--where"])
+        .env("HOME", home.path())
+        .env_remove("XDG_CACHE_HOME")
+        .output()
+        .unwrap();
+
+    assert!(output.status.success());
+    let printed = String::from_utf8_lossy(&output.stdout);
+    assert_eq!(
+        printed.trim(),
+        home.path().join(".cache/slipway").to_string_lossy(),
+        "`--where` prints the folder and nothing else"
+    );
+}
+
+#[test]
+fn where_the_list_is_kept_follows_the_cache_folder_setting() {
+    let cache = TempDir::new().unwrap();
+    let output = Command::cargo_bin("slipway")
+        .unwrap()
+        .args(["index", "--where"])
+        .env("XDG_CACHE_HOME", cache.path())
+        .output()
+        .unwrap();
+
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout).trim(),
+        cache.path().join("slipway").to_string_lossy()
+    );
+}
+
+#[test]
+fn a_search_with_no_list_and_nothing_to_wait_for_says_what_to_run() {
+    let home = TempDir::new().unwrap();
+    let config = TempDir::new().unwrap();
+    std::fs::write(config.path().join("configuration.nix"), "{ }\n").unwrap();
+
+    let output = Command::cargo_bin("slipway")
+        .unwrap()
+        .args(["search", "firefox", "--no-build"])
+        .arg("--config")
+        .arg(config.path())
+        .env("HOME", home.path())
+        .env("XDG_CACHE_HOME", home.path().join("cache"))
+        .output()
+        .unwrap();
+
+    // On a machine that isn't NixOS the refusal comes earlier, which is
+    // its own test; either way nothing waits half a minute and the message
+    // says what to do.
+    let said = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success());
+    assert!(
+        said.contains("slipway index") || said.contains("only works on NixOS"),
+        "{said}"
+    );
+}
+
+#[test]
+fn setting_something_needs_both_the_setting_and_a_value() {
+    for args in [vec!["set"], vec!["set", "services.openssh.ports"]] {
+        Command::cargo_bin("slipway")
+            .unwrap()
+            .args(&args)
+            .assert()
+            .code(2);
+    }
+    Command::cargo_bin("slipway")
+        .unwrap()
+        .arg("options")
+        .assert()
+        .code(2)
+        .stderr(contains("<SETTING>"));
+}
+
+#[test]
+fn a_value_can_be_several_words_so_a_list_needs_no_quoting() {
+    let help = Command::cargo_bin("slipway")
+        .unwrap()
+        .args(["set", "--help"])
+        .output()
+        .unwrap();
+    let help = String::from_utf8_lossy(&help.stdout);
+
+    assert!(help.contains("<VALUE>..."), "{help}");
+}
+
+#[test]
+fn adding_cant_both_pick_a_setting_and_refuse_them() {
+    Command::cargo_bin("slipway")
+        .unwrap()
+        .args([
+            "add",
+            "steam",
+            "--package-only",
+            "--module",
+            "programs.steam",
+        ])
+        .assert()
+        .code(2);
 }

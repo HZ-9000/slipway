@@ -36,6 +36,10 @@ pub struct Config {
     pub output_mode: OutputMode,
     /// Packages installed for everyone, as in `environment.systemPackages`.
     pub packages: BTreeSet<PackageName>,
+    /// Software allowed although it isn't free software, by the name NixOS
+    /// checks licences against. Nothing else is allowed: this becomes a
+    /// list NixOS checks against, not a blanket permission.
+    pub allow_unfree: BTreeSet<String>,
     modules: BTreeMap<AttrPath, Module>,
 }
 
@@ -46,6 +50,7 @@ impl Config {
             channel,
             output_mode,
             packages: BTreeSet::new(),
+            allow_unfree: BTreeSet::new(),
             modules: BTreeMap::new(),
         }
     }
@@ -59,6 +64,23 @@ impl Config {
     /// returns it so options can be set. Enabling it again keeps its options.
     pub fn enable_module(&mut self, path: AttrPath) -> &mut Module {
         self.modules.entry(path).or_default()
+    }
+
+    /// The same, for a module turned on in place of installing `package`.
+    ///
+    /// The generated Nix says so, since a beginner reading
+    /// `programs.steam.enable = true;` has no other way of knowing that it
+    /// is how they asked for Steam.
+    pub fn enable_module_for(
+        &mut self,
+        path: AttrPath,
+        package: Option<PackageName>,
+    ) -> &mut Module {
+        let module = self.modules.entry(path).or_default();
+        if package.is_some() {
+            module.installs = package;
+        }
+        module
     }
 
     /// Turns off the module at `path` and forgets its options. Returns
@@ -127,13 +149,17 @@ fn is_ours_or_missing(path: &Path) -> Result<bool> {
 /// Slipway sets on it besides `enable`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Module {
+    installs: Option<PackageName>,
     options: BTreeMap<String, NixValue>,
 }
 
 impl Module {
-    /// Sets an option, such as `ports` on `services.openssh`. Nested options
-    /// like `settings.PasswordAuthentication` are set with a
-    /// [`NixValue::Attrs`] under `settings`.
+    /// Sets an option, such as `ports` on `services.openssh`.
+    ///
+    /// A name with dots in it, such as `settings.PasswordAuthentication`,
+    /// is written as the dotted name a person would write rather than as
+    /// nested sets — both are the same Nix, but only one reads like
+    /// something someone typed.
     pub fn set(
         &mut self,
         name: impl Into<String>,
@@ -148,8 +174,18 @@ impl Module {
                 "`enable` is set by enabling the module; it can't be set as an option",
             ));
         }
+        // The name has to be writeable as Nix, and an option path is
+        // exactly the shape that is.
+        name.parse::<AttrPath>()?;
         self.options.insert(name, value.into());
         Ok(self)
+    }
+
+    /// The package this module was turned on for, if it was turned on in
+    /// place of installing one.
+    #[must_use]
+    pub fn installs(&self) -> Option<&PackageName> {
+        self.installs.as_ref()
     }
 
     /// Removes an option. Returns whether it was set.

@@ -59,11 +59,44 @@ fn full(output_mode: OutputMode) -> Config {
     config
 }
 
-fn cases() -> [(&'static str, Config); 3] {
+/// A setting turned on in place of installing a package, which is what
+/// `slipway add steam` comes to, with one of its own settings set by its
+/// dotted name.
+fn module_for_package() -> Config {
+    let mut config = Config::new("nixos-unstable".parse().unwrap(), OutputMode::Channels);
+    config
+        .enable_module_for(
+            "programs.steam".parse().unwrap(),
+            Some("steam".parse().unwrap()),
+        )
+        .set("remotePlay.openFirewall", true)
+        .unwrap();
+    config
+}
+
+/// Software allowed although it isn't free software. `steam` needs
+/// `steam-unwrapped` allowed as well, since that is the piece carrying the
+/// licence.
+fn unfree() -> Config {
+    let mut config = Config::new("nixos-unstable".parse().unwrap(), OutputMode::Channels);
+    config.packages.insert("vscode".parse().unwrap());
+    for name in ["steam", "steam-unwrapped", "vscode"] {
+        config.allow_unfree.insert(name.to_owned());
+    }
+    config.enable_module_for(
+        "programs.steam".parse().unwrap(),
+        Some("steam".parse().unwrap()),
+    );
+    config
+}
+
+fn cases() -> [(&'static str, Config); 5] {
     [
         ("empty_channels", empty(OutputMode::Channels)),
         ("full_channels", full(OutputMode::Channels)),
         ("full_flake", full(OutputMode::Flake)),
+        ("module_for_package", module_for_package()),
+        ("unfree_channels", unfree()),
     ]
 }
 

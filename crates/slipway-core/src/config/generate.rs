@@ -59,7 +59,7 @@ fn module(config: &Config) -> String {
         "\n\
          # A NixOS module: NixOS calls this function with your package set (`pkgs`)\n\
          # and merges the settings it returns into the rest of your configuration.\n\
-         { pkgs, ... }:\n\
+         { lib, pkgs, ... }:\n\
          \n\
          {\n  \
            # Software installed for everyone on this computer. Each `pkgs.<name>`\n  \
@@ -84,25 +84,73 @@ fn module(config: &Config) -> String {
         } else {
             ""
         };
+        let why = match module.installs() {
+            // Someone reading `programs.steam.enable = true;` has no other
+            // way of knowing this is how they asked for Steam, or why it
+            // isn't in the list of packages above.
+            Some(package) => format!(
+                "\n  \
+                 # This is how NixOS installs {package}: as well as the software it\n  \
+                 # sets up the permissions, services and settings {package} needs,\n  \
+                 # which installing the package on its own wouldn't.\n  \
+                 # `slipway remove {package}` turns it back off.\n  "
+            ),
+            None => "\n  ".to_owned(),
+        };
         out.push_str(&format!(
-            "\n  \
+            "{why}\
              # Turns on `{path}`{what}.\n  \
-             # What it does, and every option it has: https://search.nixos.org/options?query={path}\n  \
+             # What it does, and every option it has: {}\n  \
              {} = {{\n    \
              enable = true;\n",
+            crate::index::doc_url(path),
             attr_path(path.segments().iter().map(String::as_str))
         ));
         for (name, value) in module.options() {
             out.push_str(&format!(
                 "    {} = {};\n",
-                attr_name(name),
+                attr_path(name.split('.')),
                 nix_value(value, 2)
             ));
         }
         out.push_str("  };\n");
     }
 
+    out.push_str(&allow_unfree(config));
     out.push_str("}\n");
+    out
+}
+
+/// The list of software NixOS may build despite its licence.
+///
+/// A list, not `allowUnfree = true`: everything the user hasn't said yes to
+/// is still refused. `lib.mkDefault` is what keeps this from clashing with
+/// a configuration that already sets `allowUnfree` or a predicate of its
+/// own — theirs wins, and nobody gets an error about two definitions of the
+/// same thing.
+///
+/// The names are the ones NixOS checks licences against, which aren't
+/// always the name the software was asked for: allowing `steam` also takes
+/// `steam-unwrapped`, because that is the piece with the licence on it.
+fn allow_unfree(config: &Config) -> String {
+    if config.allow_unfree.is_empty() {
+        return String::new();
+    }
+
+    let mut out = String::from(
+        "\n  \
+         # Some of the software above isn't free software: its licence doesn't let\n  \
+         # everyone read, change and pass on the source. NixOS refuses to build\n  \
+         # software like that unless it's told otherwise, so these names — and only\n  \
+         # these — are allowed through. `slipway disallow <name>` takes one off.\n  \
+         nixpkgs.config.allowUnfreePredicate = lib.mkDefault (\n    \
+         package:\n    \
+         builtins.elem (lib.getName package) [\n",
+    );
+    for name in &config.allow_unfree {
+        out.push_str(&format!("      {}\n", string(name)));
+    }
+    out.push_str("    ]\n  );\n");
     out
 }
 
@@ -132,6 +180,7 @@ fn flake(config: &Config) -> String {
 fn nix_value(value: &NixValue, depth: usize) -> String {
     let pad = |depth: usize| "  ".repeat(depth);
     match value {
+        NixValue::Null => "null".to_owned(),
         NixValue::Bool(value) => value.to_string(),
         NixValue::Int(value) => value.to_string(),
         NixValue::String(value) => string(value),

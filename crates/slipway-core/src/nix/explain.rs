@@ -73,6 +73,20 @@ fn refused(failure: &Failure) -> Explained {
     // falls through, rather than explaining something it can't name.
     let named = quoted(cause);
 
+    // A configuration that hands NixOS a package set it built itself
+    // ignores `nixpkgs.config` altogether, so the list of software Slipway
+    // allows can't reach it however it is written. NixOS says so in an
+    // assertion rather than on the last line, which is why this one reads
+    // everything Nix said. Someone who has just answered a licence
+    // question is owed the reason it made no difference.
+    if output.contains("externally created instance") {
+        return Explained {
+            problem: "your own settings hand NixOS a package set they built themselves, so what Slipway allows doesn't reach it".to_owned(),
+            affects: Some("the software Slipway allows although it isn't free software".to_owned()),
+            next_step: "allow it where that package set is built — `allowUnfree` or `allowUnfreePredicate` where your own settings call `import nixpkgs` — and Slipway's list can stay empty.".to_owned(),
+        };
+    }
+
     // The wordings matched below are Nix's own, taken from what it prints.
     if cause.contains("undefined variable")
         && let Some(name) = named
@@ -138,6 +152,11 @@ fn refused(failure: &Failure) -> Explained {
     if cause.contains("unfree license")
         && let Some(name) = named
     {
+        // Slipway keeps its own list of what may be built despite its
+        // licence, so the thing to do is add this name to that list. It
+        // gets here when NixOS stopped at a name nobody was asked about:
+        // some software carries its licence on a part that calls itself
+        // something else.
         let package = without_version(name);
         return Explained {
             problem: format!(
@@ -145,7 +164,7 @@ fn refused(failure: &Failure) -> Explained {
             ),
             affects: Some(format!("the package `{package}`")),
             next_step: format!(
-                "add `nixpkgs.config.allowUnfree = true;` to your own settings — not Slipway's folder, which gets rewritten — or take it out with `slipway remove {package}`."
+                "run `slipway allow {package}` to allow just that one, or take the software out with `slipway remove <package>`. (Allowing all non-free software at once means `nixpkgs.config.allowUnfree = true;` in your own settings, not Slipway's folder, which gets rewritten.)"
             ),
         };
     }
@@ -182,7 +201,7 @@ fn refused(failure: &Failure) -> Explained {
 ///
 /// Nix prints the outermost complaint first and the cause last, each marked
 /// `error:`, with its own stack trace in between.
-pub(super) fn cause(output: &str) -> &str {
+pub(crate) fn cause(output: &str) -> &str {
     let lines = || output.lines().map(str::trim);
     lines()
         .filter_map(|line| line.strip_prefix("error:"))
@@ -264,7 +283,7 @@ fn suggestion(output: &str) -> Option<&str> {
 
 /// A package name without the version Nix tacks onto it, so
 /// `google-chrome-157.0.8103.38` reads as `google-chrome`.
-fn without_version(name: &str) -> &str {
+pub(crate) fn without_version(name: &str) -> &str {
     name.rfind('-')
         .filter(|&dash| {
             name[dash + 1..]

@@ -8,7 +8,7 @@
 
 # A NixOS module: NixOS calls this function with your package set (`pkgs`)
 # and merges the settings it returns into the rest of your configuration.
-{ pkgs, ... }:
+{ lib, pkgs, ... }:
 
 {
   # Software installed for everyone on this computer. Each `pkgs.<name>`
